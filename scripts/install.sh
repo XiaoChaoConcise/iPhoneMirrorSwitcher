@@ -23,10 +23,15 @@ if [ -d "$PROJECT_DIR/Resources/Assets.xcassets/AppIcon.appiconset" ]; then
     cp -r "$PROJECT_DIR/Resources/Assets.xcassets" "$APP_BUNDLE/Contents/Resources/" 2>/dev/null || true
 fi
 
-# Register with Launch Services
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$APP_BUNDLE" 2>/dev/null || true
+# Ad-hoc sign (required on Apple Silicon / modern macOS)
+codesign --force --deep --sign - "$APP_BUNDLE" 2>/dev/null || true
+# Remove quarantine if present
+xattr -dr com.apple.quarantine "$APP_BUNDLE" 2>/dev/null || true
+# Refresh Finder
+touch "$APP_BUNDLE"
 
 echo "✅ Installed to $APP_BUNDLE"
 echo ""
 echo "⚠️  First launch: go to System Settings → Privacy & Security → Accessibility"
 echo "   and enable $APP_NAME if you haven't already."
+echo "   The app lives in the menu bar (📱), not the Dock."
