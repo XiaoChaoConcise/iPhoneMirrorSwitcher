@@ -17,11 +17,12 @@ Quickly switch macOS iPhone Mirroring between multiple iPhones.
 ## Install
 
 ```bash
-swift build -c release
-cp -r .build/release/iPhoneMirrorSwitcher /Applications/
+./scripts/install.sh
 ```
 
-Then grant Accessibility permission in System Settings → Privacy & Security → Accessibility.
+This builds the release binary and packages it into `/Applications/iPhoneMirrorSwitcher.app`.
+
+After first launch, grant Accessibility permission in **System Settings → Privacy & Security → Accessibility** (you'll be prompted automatically).
 
 ## Usage
 
