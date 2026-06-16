@@ -7,13 +7,23 @@ enum Logger {
     private static let logDir: URL = {
         let dir = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Logs/iPhoneMirrorSwitcher")
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        do {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        } catch {
+            os_log("Failed to create log directory: %{public}@", log: osLog, type: .error, error.localizedDescription)
+        }
         return dir
     }()
 
-    private static var dateFormatter: DateFormatter = {
+    private static let dateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "yyyy-MM-dd HH:mm:ss.SSS"
+        return f
+    }()
+
+    private static let dateOnlyFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
         return f
     }()
 
@@ -40,17 +50,18 @@ enum Logger {
         os_log("%{public}@", log: osLog, type: .default, line)
 
         // To daily file
-        let df = DateFormatter()
-        df.dateFormat = "yyyy-MM-dd"
-        let fileName = "\(df.string(from: now)).log"
+        let fileName = "\(dateOnlyFormatter.string(from: now)).log"
         let fileURL = logDir.appendingPathComponent(fileName)
 
         if let handle = try? FileHandle(forWritingTo: fileURL) {
+            defer { try? handle.close() }
             handle.seekToEndOfFile()
-            handle.write(line.data(using: .utf8)!)
-            try? handle.close()
+            guard let data = line.data(using: .utf8) else { return }
+            handle.write(data)
         } else {
-            try? line.data(using: .utf8)?.write(to: fileURL)
+            if let data = line.data(using: .utf8) {
+                try? data.write(to: fileURL)
+            }
         }
     }
 
@@ -61,7 +72,11 @@ enum Logger {
         debug("=== END \(label) ===")
     }
 
-    private static func dumpAXElement(_ element: AXUIElement, depth: Int) {
+    private static func dumpAXElement(_ element: AXUIElement, depth: Int, maxDepth: Int = 20) {
+        guard depth <= maxDepth else {
+            debug("\(String(repeating: "  ", count: depth))... (max depth reached)")
+            return
+        }
         let indent = String(repeating: "  ", count: depth)
 
         var role: CFTypeRef?
@@ -85,7 +100,7 @@ enum Logger {
         let result = AXUIElementCopyAttributeValue(element, kAXChildrenAttribute as CFString, &children)
         if result == .success, let kids = children as? [AXUIElement] {
             for child in kids {
-                dumpAXElement(child, depth: depth + 1)
+                dumpAXElement(child, depth: depth + 1, maxDepth: maxDepth)
             }
         }
     }
