@@ -566,6 +566,141 @@ final class MirrorEngine {
         return nil
     }
 
+    // MARK: - Auto-Discovery
+
+    /// Scan iPhone Mirroring's device picker for available device names.
+    ///
+    /// Opens iPhone Mirroring, navigates to the device selection UI, and extracts
+    /// all device names visible in the list. Returns them as a sorted array.
+    ///
+    /// - Parameter timeout: Maximum time to wait for UI elements to appear.
+    /// - Returns: Device names found, or empty array if scanning fails.
+    func scanAvailableDevices(timeout: TimeInterval = 10) -> [String] {
+        Logger.info("MirrorEngine: scanning for available devices...")
+
+        guard let axApp = locateMirrorApp() else {
+            Logger.error("MirrorEngine: scan failed – could not locate app")
+            return []
+        }
+
+        guard let window = findMainWindow(in: axApp) else {
+            Logger.error("MirrorEngine: scan failed – no window")
+            return []
+        }
+
+        // Navigate to the device picker
+        guard navigateToDeviceList(window: window, timeout: timeout) else {
+            Logger.error("MirrorEngine: scan failed – could not open device list")
+            return []
+        }
+
+        // Now scan the UI for device names
+        let devices = extractDeviceNames(from: axApp, timeout: timeout)
+        Logger.info("MirrorEngine: scan found \(devices.count) device(s): \(devices.joined(separator: ", "))")
+        return devices
+    }
+
+    /// After the device list is open, scan all visible elements for device names.
+    /// Uses heuristics to distinguish actual device names from UI labels.
+    private func extractDeviceNames(from axApp: AXUIElement, timeout: TimeInterval) -> [String] {
+        let deadline = Date().addingTimeInterval(timeout)
+        let pollInterval: TimeInterval = 0.3
+
+        while Date() < deadline {
+            // Collect ALL text from sheets, menus, and windows
+            var candidates: Set<String> = []
+
+            // Check sheets
+            var sheets: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, "AXSheets" as CFString, &sheets) == .success,
+               let sheetList = sheets as? [AXUIElement] {
+                for sheet in sheetList {
+                    candidates.formUnion(collectDeviceNames(from: sheet))
+                }
+            }
+
+            // Check menus
+            var menuBar: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, kAXMenuBarAttribute as CFString, &menuBar) == .success,
+               let mb = menuBar {
+                candidates.formUnion(collectDeviceNames(from: mb as! AXUIElement))
+            }
+
+            // Check all windows
+            var windowList: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowList) == .success,
+               let windows = windowList as? [AXUIElement] {
+                for window in windows {
+                    candidates.formUnion(collectDeviceNames(from: window))
+                }
+            }
+
+            // Filter: device names are not generic UI labels
+            let genericLabels = Set([
+                "device", "devices", "switch", "select", "connect",
+                "设备", "切换", "选择", "连接",
+                "iphone", "phone", "mirror", "镜像",
+                "settings", "设置", "help", "帮助",
+            ])
+
+            let deviceNames = candidates.filter { name in
+                let lower = name.lowercased()
+                // Must not be a generic label
+                for label in genericLabels {
+                    if lower == label { return false }
+                }
+                // Must look like a device name (iPhone models)
+                if lower.hasPrefix("iphone") { return true }
+                if lower.contains("iphone") { return true }
+                // Also accept names that look like custom device names (not generic UI)
+                return name.count >= 3 && !name.allSatisfy { $0.isNumber || $0.isPunctuation }
+            }
+
+            if !deviceNames.isEmpty {
+                return Array(deviceNames).sorted()
+            }
+
+            Thread.sleep(forTimeInterval: pollInterval)
+        }
+
+        return []
+    }
+
+    /// Recursively collect all title/description/value strings that could be device names.
+    private func collectDeviceNames(from el: AXUIElement, depth: Int = 0, maxDepth: Int = 15) -> Set<String> {
+        guard depth <= maxDepth else { return [] }
+        var results: Set<String> = []
+
+        var role: CFTypeRef?
+        AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &role)
+        let roleStr = role as? String ?? ""
+
+        // Look at elements that typically contain device names
+        let targetRoles = ["AXStaticText", "AXButton", "AXMenuItem", "AXCell", "AXRow", "AXImage"]
+        if targetRoles.contains(roleStr) {
+            for attr in [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] {
+                var value: CFTypeRef?
+                if AXUIElementCopyAttributeValue(el, attr as CFString, &value) == .success,
+                   let str = value as? String,
+                   !str.isEmpty {
+                    results.insert(str)
+                }
+            }
+        }
+
+        var children: CFTypeRef?
+        if AXUIElementCopyAttributeValue(el, kAXChildrenAttribute as CFString, &children) == .success,
+           let kids = children as? [AXUIElement] {
+            for child in kids {
+                results.formUnion(collectDeviceNames(from: child, depth: depth + 1, maxDepth: maxDepth))
+            }
+        }
+
+        return results
+    }
+
+    // MARK: - Wait for Device List
+
     /// Wait for the device list UI to appear after triggering the switch action.
     private func waitForDeviceList(afterAction: () -> Bool, timeout: TimeInterval) -> Bool {
         let deadline = Date().addingTimeInterval(min(timeout, 5.0))

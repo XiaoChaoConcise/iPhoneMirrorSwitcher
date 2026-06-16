@@ -4,6 +4,7 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
     static let shared = SettingsWindowController()
 
     private var tableView: NSTableView!
+    private var refreshSpinner: NSProgressIndicator!
     private var devices: [Device] { DeviceManager.shared.devices }
 
     private init() {
@@ -84,6 +85,18 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         let removeButton = NSButton(title: "− 移除", target: self, action: #selector(removeDevice))
         removeButton.bezelStyle = .rounded
         buttonStack.addArrangedSubview(removeButton)
+
+        let refreshButton = NSButton(title: "⟳ 从 iPhone Mirroring 检索", target: self, action: #selector(refreshFromSystem))
+        refreshButton.bezelStyle = .rounded
+        refreshButton.toolTip = "打开 iPhone Mirroring 并自动获取可用设备列表"
+        buttonStack.addArrangedSubview(refreshButton)
+
+        refreshSpinner = NSProgressIndicator()
+        refreshSpinner.style = .spinning
+        refreshSpinner.controlSize = .small
+        refreshSpinner.isDisplayedWhenStopped = false
+        refreshSpinner.translatesAutoresizingMaskIntoConstraints = false
+        buttonStack.addArrangedSubview(refreshSpinner)
 
         mainStack.addArrangedSubview(buttonStack)
 
@@ -200,6 +213,17 @@ final class SettingsWindowController: NSWindowController, NSTableViewDataSource,
         tableView.reloadData()
         HotkeyManager.shared.register(devices: DeviceManager.shared.devices) { device in
             MenuBarController.shared.performSwitch(to: device)
+        }
+    }
+
+    @objc private func refreshFromSystem() {
+        refreshSpinner.startAnimation(nil)
+        DeviceManager.shared.refreshFromSystem { [weak self] updatedDevices in
+            self?.refreshSpinner.stopAnimation(nil)
+            self?.tableView.reloadData()
+            HotkeyManager.shared.register(devices: updatedDevices) { device in
+                MenuBarController.shared.performSwitch(to: device)
+            }
         }
     }
 

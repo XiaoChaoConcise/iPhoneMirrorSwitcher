@@ -106,6 +106,44 @@ final class DeviceManager {
         return devices.first { $0.keyCode == keyCode && $0.modifiers == modifiers }
     }
 
+    /// Scan iPhone Mirroring for available devices and merge into the device list.
+    /// Adds new devices for names that aren't already configured.
+    /// - Parameter completion: Called on main thread with the full updated device list.
+    func refreshFromSystem(completion: @escaping ([Device]) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let found = MirrorEngine.shared.scanAvailableDevices()
+            DispatchQueue.main.async {
+                guard !found.isEmpty else {
+                    Logger.info("DeviceManager: system scan found no devices")
+                    completion(self.devices)
+                    return
+                }
+
+                // Merge: add new devices, skip ones we already have
+                let existingNames = Set(self.devices.map { $0.name.lowercased() })
+                let usedKeyCodes = Set(self.devices.map { $0.keyCode })
+                let defaultKeys: [UInt16] = [18, 19, 20, 21, 22, 23, 24, 25, 28, 29]
+
+                for name in found {
+                    let lower = name.lowercased()
+                    if !existingNames.contains(lower) {
+                        let nextKey = defaultKeys.first(where: { !usedKeyCodes.contains($0) })
+                            ?? UInt16(self.devices.count + 18)
+                        let newDevice = Device(
+                            name: name,
+                            keyCode: nextKey,
+                            modifiers: UInt32(cmdKey | shiftKey)
+                        )
+                        self.devices.append(newDevice)
+                        Logger.info("DeviceManager: added discovered device '\(name)'")
+                    }
+                }
+                self.save()
+                completion(self.devices)
+            }
+        }
+    }
+
     var launchAtLogin: Bool {
         get { UserDefaults.standard.bool(forKey: "launchAtLogin") }
         set { UserDefaults.standard.set(newValue, forKey: "launchAtLogin") }
